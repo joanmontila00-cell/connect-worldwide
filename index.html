@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Connect Worldwide</title>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+<style>
+body{margin:0;font-family:Arial}
+
+/* Header amb nom de la web */
+#header{
+  background:#1f2937;
+  color:white;
+  padding:12px;
+  text-align:center;
+  font-weight:bold;
+  font-size:22px;
+}
+
+#searchBar{
+  background:#111827;
+  padding:10px;
+  text-align:center;
+}
+
+input, #chatInput{
+  padding:8px;
+  width:60%;
+  border-radius:8px;
+  border:none;
+}
+
+button{
+  padding:8px 14px;
+  border:none;
+  border-radius:8px;
+  background:#22c55e;
+  font-weight:bold;
+  cursor:pointer;
+}
+
+#map{
+  height:55vh;
+  width:100%;
+}
+
+#info{
+  background:#1f2937;
+  color:white;
+  padding:10px;
+  text-align:center;
+}
+
+#chatContainer{
+  display:none;
+  background:#1f2937;
+  padding:10px;
+}
+
+#chatMessages{
+  background:#111827;
+  color:white;
+  height:150px;
+  overflow-y:auto;
+  padding:5px;
+  margin-bottom:5px;
+  border-radius:5px;
+}
+
+#chatInput{
+  width:75%;
+}
+</style>
+</head>
+<body>
+
+<!-- Header amb nom de la web -->
+<div id="header">Connect Worldwide</div>
+
+<div id="searchBar">
+  <input id="searchInput" placeholder="Search country, city, or street">
+  <button onclick="searchLocation()">Search</button>
+</div>
+
+<div id="map"></div>
+
+<div id="info">
+  Publish your location to match with another person.<br>
+  Only the approximate distance will be shown.<br>
+  <button id="findAnotherBtn" onclick="findAnother()" style="margin-top:5px;display:none;">Find Another Person</button>
+</div>
+
+<!-- Chat bar -->
+<div id="chatContainer">
+  <div id="chatMessages"></div>
+  <input id="chatInput" placeholder="Type your message">
+  <button onclick="sendMessage()">Send</button>
+</div>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script>
+/* ================= MAP ================= */
+const map = L.map('map', { zoomControl:true }).setView([20,0],2);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom:19 }).addTo(map);
+setTimeout(()=>map.invalidateSize(),500);
+
+let marker;
+let myLocation = null;
+
+/* ================= GEOLOCATION ================= */
+if(navigator.geolocation){
+  navigator.geolocation.getCurrentPosition(
+    (pos)=>{
+      let lat = pos.coords.latitude;
+      let lng = pos.coords.longitude;
+      map.setView([lat,lng],14);
+    },
+    ()=>console.log("Permission denied or error")
+  );
+}
+
+/* ================= SEARCH ================= */
+function searchLocation(){
+  let query=document.getElementById("searchInput").value;
+  fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}`)
+  .then(r=>r.json())
+  .then(data=>{
+    if(!data.length){ alert("Location not found"); return; }
+    let lat=data[0].lat;
+    let lon=data[0].lon;
+    map.setView([lat,lon],16);
+    placeMarker(lat,lon);
+  });
+}
+
+/* ================= MARKER ================= */
+function placeMarker(lat,lng){
+  lat = Math.round(lat*1000)/1000;
+  lng = Math.round(lng*1000)/1000;
+
+  if(marker) map.removeLayer(marker);
+  marker = L.marker([lat,lng]).addTo(map);
+  marker.bindPopup(`<button onclick="publish(${lat},${lng})">Publish Location</button>`).openPopup();
+}
+
+map.on("click",(e)=>{
+  placeMarker(e.latlng.lat,e.latlng.lng);
+});
+
+/* ================= MATCHING ================= */
+function publish(lat,lng){
+  myLocation = {lat,lng};
+  document.getElementById("info").innerHTML="Searching for a person...<br><button id='findAnotherBtn' onclick='findAnother()' style='margin-top:5px;display:none;'>Find Another Person</button>";
+
+  let waitingRaw = localStorage.getItem("waitingUser");
+  let now = Date.now();
+
+  if(!waitingRaw){
+    localStorage.setItem("waitingUser", JSON.stringify({lat,lng,timestamp:now}));
+    document.getElementById("info").innerHTML="Waiting for another person...<br><button id='findAnotherBtn' onclick='findAnother()' style='margin-top:5px;display:none;'>Find Another Person</button>";
+  } else {
+    let other = JSON.parse(waitingRaw);
+
+    if(now - other.timestamp > 300000){ // 5 minutes
+      localStorage.setItem("waitingUser", JSON.stringify({lat,lng,timestamp:now}));
+      document.getElementById("info").innerHTML="Waiting for another person...<br><button id='findAnotherBtn' onclick='findAnother()' style='margin-top:5px;display:none;'>Find Another Person</button>";
+      return;
+    }
+
+    localStorage.removeItem("waitingUser");
+
+    let distance = map.distance([lat,lng],[other.lat,other.lng]);
+
+    document.getElementById("info").innerHTML =
+      `Person found ✅<br>
+       Approximate distance: <b>${Math.round(distance)} meters</b><br>
+       Locations are private.<br>
+       <button id="findAnotherBtn" onclick="findAnother()" style="margin-top:5px;display:inline-block;">Find Another Person</button>`;
+
+    // Show chat bar
+    document.getElementById("chatContainer").style.display="block";
+  }
+}
+
+/* ================= FIND ANOTHER ================= */
+function findAnother(){
+  if(myLocation){
+    let now = Date.now();
+    localStorage.setItem("waitingUser", JSON.stringify({lat: myLocation.lat, lng: myLocation.lng, timestamp: now}));
+    
+    // Ocultar xat fins que trobi algú altre
+    document.getElementById("chatContainer").style.display = "none";
+    
+    document.getElementById("info").innerHTML =
+      "Searching for a new person...<br>" +
+      '<button id="findAnotherBtn" onclick="findAnother()" style="margin-top:5px;display:none;">Find Another Person</button>';
+  }
+}
+
+/* ================= CHAT ================= */
+function sendMessage(){
+  let input = document.getElementById("chatInput");
+  let msg = input.value.trim();
+  if(!msg) return;
+
+  let chat = document.getElementById("chatMessages");
+
+  // Add own message only
+  let div = document.createElement("div");
+  div.textContent = "You: " + msg;
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+
+  input.value="";
+}
+</script>
+</body>
+</html>
